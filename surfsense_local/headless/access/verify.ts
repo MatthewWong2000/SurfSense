@@ -41,13 +41,15 @@ export function verify(request: {
   signedIn: boolean
   /** The server's setup turned sign-in off: its own proxy or VPN guards it. */
   signInOff: boolean
+  /** Multi-user mode: edge checks stay here while FastAPI validates user sessions. */
+  multiuser?: boolean
 }): Verdict {
   // The workers' routes are on loopback only; no session ever reaches them.
   if (INTERNAL.test(routedPath(request.uri) ?? "")) return 403
   const fromHost = isHostRequest(request.host, request.client, request.gateway)
-  // Even with sign-in off, a name not ours is a rebinding page's.
+  // Even with sign-in off or delegated to FastAPI, a name not ours is a rebinding page's.
   if (!fromHost && !allowedHost(request.host, request.allowedHosts)) return 403
-  if (request.signInOff || isPublicPath(request.uri)) return 200
+  if (request.signInOff || request.multiuser || isPublicPath(request.uri)) return 200
   // No password yet is a 401 too: the app's files load and show its setup.
   return request.signedIn ? 200 : 401
 }

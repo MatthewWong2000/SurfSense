@@ -2,6 +2,7 @@
 // request, and the app reaches /access/* for its sign-in screen (ADR 0074).
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 
+import type { AuthMode } from "../sign-in-mode.ts"
 import { GuessLimit } from "./guess-limit.ts"
 import { hostName, isHostRequest } from "./host-request.ts"
 import { checkPassword, MIN_LENGTH, readPassword, setPassword } from "./password-store.ts"
@@ -17,6 +18,7 @@ export type AccessOptions = {
   allowedHosts: string
   /** SURFSENSE_AUTH=none: the server's own proxy or VPN signs people in, so this never asks. */
   signInOff: boolean
+  authMode?: AuthMode
   gateway: () => string | null
   port?: number
 }
@@ -75,6 +77,7 @@ function end(response: ServerResponse, status: number, headers: Record<string, s
 export function startAccess(options: AccessOptions): Promise<Server> {
   const key = sessionKey(options.secret)
   const guesses = new GuessLimit()
+  const mode: AuthMode = options.authMode ?? (options.signInOff ? "none" : "password")
   const allowedHosts = options.allowedHosts
     .split(",")
     .map((host) => hostName(host))
@@ -143,8 +146,9 @@ export function startAccess(options: AccessOptions): Promise<Server> {
           client: request.client,
           gateway: options.gateway(),
           allowedHosts,
-          signedIn: signedIn(request),
-          signInOff: options.signInOff,
+          signedIn: mode === "password" && signedIn(request),
+          signInOff: mode === "none",
+          multiuser: mode === "multiuser",
         })
         if (verdict !== 403) return end(response, verdict)
         // Caddy hands this answer to the browser as it is.
@@ -152,20 +156,39 @@ export function startAccess(options: AccessOptions): Promise<Server> {
         return response.end("SurfSense does not answer on this address. Add it to SURFSENSE_ALLOWED_HOSTS.\n")
       }
       if (url.pathname === "/access/state" && raw.method === "GET") {
+        const host = isHostRequest(request.host, request.client, options.gateway())
+        if (mode === "multiuser") {
+          return end(response, 200, {}, {
+            password: false,
+            signedIn: false,
+            host,
+            source: null,
+            signInOff: false,
+            authMode: "multiuser",
+          })
+        }
         const record = readPassword(options.dataDir)
         return end(response, 200, {}, {
           password: record !== null,
           signedIn: signedIn(request),
-          host: isHostRequest(request.host, request.client, options.gateway()),
+          host,
           // Who may change it: "setup" means only the server's setup.
           source: record?.source ?? null,
-          signInOff: options.signInOff,
+          signInOff: mode === "none",
         })
       }
       if (raw.method !== "POST") return end(response, 405)
       if (!sameOrigin(raw, request.host)) return end(response, 403)
       const fromHost = isHostRequest(request.host, request.client, options.gateway())
       if (!fromHost && !allowedHost(request.host, allowedHosts)) return end(response, 403)
+      if (
+        mode === "multiuser" &&
+        (url.pathname === "/access/sign-in" ||
+          url.pathname === "/access/sign-out" ||
+          url.pathname === "/access/password")
+      ) {
+        return end(response, 409)
+      }
       if (url.pathname === "/access/sign-in") return await signIn(raw, response, request)
       if (url.pathname === "/access/sign-out") {
         return end(response, 204, { "Set-Cookie": clearedCookieHeader(request.secure) })

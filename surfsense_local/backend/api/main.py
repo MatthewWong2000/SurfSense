@@ -28,6 +28,7 @@ from modules.artifacts.image_edits.router import router as image_edit_router
 from modules.artifacts.podcast.router import router as podcast_router
 from modules.artifacts.router import router as artifacts_router
 from modules.artifacts.studio_documents.router import router as refine_router
+from modules.auth.config import multiuser_enabled
 from modules.chat.interrupted_turns import settle_interrupted_turns
 from modules.chat.router import router as chat_router
 from modules.chat.runs.registry import ChatRuns
@@ -116,6 +117,35 @@ class MarkRequest:
             await self.app(scope, receive, send)
         finally:
             serving_request.reset(token)
+
+
+class MultiuserFailClosedGuard:
+    """Phase 1 fail-closed gate: refuse non-health traffic with 503 until Phase 2 mounts auth and RBAC."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if multiuser_enabled():
+            if scope["type"] == "http" and not (
+                scope.get("path") == "/health"
+                and scope.get("method") in ("GET", "HEAD")
+            ):
+                response = JSONResponse(
+                    {
+                        "detail": {
+                            "code": "multiuser_unavailable",
+                            "message": "Multi-user authentication endpoints are not active yet.",
+                        }
+                    },
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+                await response(scope, receive, send)
+                return
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1013})
+                return
+        await self.app(scope, receive, send)
 
 
 logger = logging.getLogger(__name__)
@@ -260,6 +290,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="SurfSense Community Local", lifespan=lifespan)
     app.add_middleware(MarkRequest)
+    app.add_middleware(MultiuserFailClosedGuard)
     add_cors(app, get_settings())
     app.state.broker = EventBroker()  # No benefits from lifespan hooks.
     app.state.chat_runs = ChatRuns()

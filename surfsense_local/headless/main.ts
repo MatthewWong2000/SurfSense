@@ -18,7 +18,7 @@ import type { CrashHandler } from "../sidecars/types.ts"
 import { startAccess } from "./access/server.ts"
 import { defaultGateway } from "./access/host-request.ts"
 import { handOverToApp, readPassword, setPassword } from "./access/password-store.ts"
-import { signInOff } from "./sign-in-mode.ts"
+import { authMode, type AuthMode } from "./sign-in-mode.ts"
 import { CADDY_SIDECAR, caddySpec } from "./caddy.ts"
 import { tlsMode, type TlsMode } from "./tls-mode.ts"
 import { containerEnv } from "./container-env.ts"
@@ -40,18 +40,22 @@ Object.assign(process.env, environment)
 // Unset on a checkout, which serves the API alone, as the desktop does.
 const caddyfile = process.env.SURFSENSE_LOCAL_CADDYFILE || undefined
 let tls: TlsMode = { caddyfile: "Caddyfile", env: {} }
-let noSignIn = false
+let mode: AuthMode = "password"
 if (caddyfile) {
   // Settled before anything starts: a setting Caddy cannot serve stops here, saying why.
   try {
     tls = tlsMode(process.env)
-    noSignIn = signInOff(process.env)
+    mode = authMode(process.env)
   } catch (error) {
     console.error(`[headless] ${(error as Error).message}`)
     process.exit(1)
   }
   // The API names the instance's own OAuth client document on its public domain.
   if (tls.env.SURFSENSE_DOMAIN) process.env.SURFSENSE_LOCAL_DOMAIN = tls.env.SURFSENSE_DOMAIN
+  if (mode === "multiuser") {
+    process.env.SURFSENSE_LOCAL_AUTH_MODE = "multiuser"
+    process.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS ??= "15000"
+  }
 }
 const chatgptCallbackPort = caddyfile ? await getFreePort() : undefined
 if (chatgptCallbackPort) {
@@ -93,23 +97,26 @@ try {
 }
 announceApiUrl(context.dataDir, booted.apiUrl)
 if (caddyfile && chatgptCallbackPort) {
-  // Set or replaced at every start, so it doubles as the reset for a forgotten one (ADR 0074).
-  if (password) await setPassword(context.dataDir, password, "setup")
-  else handOverToApp(context.dataDir)
+  if (mode !== "multiuser") {
+    // Set or replaced at every start, so it doubles as the reset for a forgotten one (ADR 0074).
+    if (password) await setPassword(context.dataDir, password, "setup")
+    else handOverToApp(context.dataDir)
+  }
   const gateway = defaultGateway()
   const access = await startAccess({
     dataDir: context.dataDir,
     secret: context.secret,
     allowedHosts: process.env.SURFSENSE_ALLOWED_HOSTS ?? "",
-    signInOff: noSignIn,
+    signInOff: mode === "none",
+    authMode: mode,
     gateway: () => gateway,
   })
-  if (noSignIn) {
+  if (mode === "none") {
     console.warn(
       "[headless] Sign-in is off (SURFSENSE_AUTH=none): anyone who reaches SurfSense can use it. " +
         "Keep it behind your own proxy or VPN.",
     )
-  } else if (readPassword(context.dataDir) === null) {
+  } else if (mode === "password" && readPassword(context.dataDir) === null) {
     console.log(
       "[headless] No password yet. Open SurfSense in a browser to create one, " +
         "or set SURFSENSE_PASSWORD and restart.",

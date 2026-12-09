@@ -8,9 +8,9 @@ Everything the desktop app knows lives in one SQLite file, `surfsense.db`, and i
 ## Principles
 
 1. **Same domain language.** Workspace, document, chunk, artifact, chat thread and chat message mean what they mean in hosted SurfSense.
-2. **Subset.** Tables and columns the desktop app does not ship are left out: users, memberships, connectors, Zero, the git knowledge base, LangGraph state.
+2. **Subset.** Tables and columns the desktop app does not ship are left out: connectors, Zero, the git knowledge base, LangGraph state.
 3. **Fix on paste.** Stale `new_*` prefixes, redundant columns and JSONB status blobs become the local shapes below.
-4. **No auth.** There is no users table, no memberships and no tokens.
+4. **Optional container multi-user auth.** Desktop and single-password Docker leave the four multi-user tables (`users`, `user_identities`, `sessions`, `workspace_members`) empty; only `SURFSENSE_AUTH=multiuser` inside the container reads and writes them ([Docker access](docker-access.md)).
 5. **SQLite.** One file, with JSON columns only where they earn their keep: document metadata, message content, artifact metadata.
 6. **Queue mechanics stay in `huey.db`.** User-visible job state is `documents.status`, and `plugin_runs.status` for a plugin's run.
 
@@ -19,7 +19,7 @@ The conventions every table follows are in [`shared/db.py`](../../surfsense_loca
 - **Enums are text behind a CHECK constraint.** SQLite has no enum type, so `text_enum()` stores the values and names a CHECK that rejects anything else.
 - **Constraints are named** by a fixed naming convention, because SQLite lets them stay unnamed and Alembic's batch mode cannot drop what it cannot name.
 - **Timestamps are UTC wall time.** SQLite keeps no offset; values are written in UTC and stamped UTC when read.
-- **Every connection** turns foreign keys on, uses WAL and a 5-second busy timeout, loads sqlite-vec, and begins transactions with `BEGIN IMMEDIATE`.
+- **Every connection** turns foreign keys on, uses WAL and a configurable busy timeout (`5000` ms by default, `15000` ms in `SURFSENSE_AUTH=multiuser` containers as a wait ceiling to reduce transient write-lock failures rather than multi-writer throughput scaling), loads sqlite-vec, and begins transactions with `BEGIN IMMEDIATE`.
 - **Every model is imported at startup** (`import_models()`), because relationships name their targets as strings.
 
 ## Naming: keep vs fix
@@ -188,6 +188,17 @@ From `0033`. A firm's choices for one job, kept for every run of it ([`jobs.md`]
 | `checker` | JSON, nullable: the text model that makes the second checks, by provider, name and `connection_id`, which deleting the connection sets to null; null checks on the answering model |
 | `updated_at` | |
 
+### `users`, `user_identities`, `sessions` and `workspace_members`
+
+From `0037` ([`modules/auth/models.py`](../../surfsense_local/backend/modules/auth/models.py)). Unused on the desktop and in single-password Docker; populated only when the container runs with `SURFSENSE_AUTH=multiuser` ([Docker access](docker-access.md)).
+
+| Table | Columns | Notes |
+|---|---|---|
+| `users` | `id`, `username`, `email`, `display_name`, `password_hash`, `role`, `is_active`, `is_breakglass_admin`, `created_at`, `updated_at` | `id` is a 36-character UUIDv4 string (`CHECK length(id) = 36`); `username` (unique) and nullable `email` (partial unique index `users_email_unique` where `email IS NOT NULL`) are normalized in Python with `NFKC + casefold()`, backed by an ASCII `lower(trim(...))` CHECK in SQLite as defense-in-depth while `display_name` keeps raw Unicode; `password_hash` is nullable for OIDC-only accounts; `role` is `admin` or `member`, and `is_breakglass_admin` requires `role = 'admin'` |
+| `user_identities` | `id`, `user_id`, `provider`, `provider_subject`, `created_at` | one-to-many from `users` (`ON DELETE CASCADE`), unique on `(provider, provider_subject)` so one account can link local credentials alongside on-prem AD FS and Microsoft Entra ID; `provider_subject` preserves exact case (`sub`, `objectGUID`, `tid:oid`) |
+| `sessions` | `id`, `user_id`, `token_hash`, `auth_method`, `created_at`, `expires_at`, `last_seen_at`, `revoked_at`, `user_agent`, `ip_address` | cascades with `users`; `token_hash` is the unique 64-character SHA-256 hex digest of the `surfsense_user_session` cookie token (raw tokens are never stored) |
+| `workspace_members` | `workspace_id`, `user_id`, `role`, `created_at`, `updated_at` | composite primary key `(workspace_id, user_id)` joining integer `workspaces.id` and UUID `users.id`, cascading on both sides; `role` is `owner`, `editor` or `viewer`. [`assign_unowned_workspaces_to_owner()`](../../surfsense_local/backend/modules/auth/handover.py) idempotently hands pre-existing single-user workspaces to the initial admin |
+
 ## On-disk layout
 
 ```text
@@ -228,6 +239,10 @@ erDiagram
   workspaces ||--o{ chat_threads : contains
   workspaces ||--o{ artifacts : contains
   workspaces ||--o{ plugin_runs : contains
+  workspaces ||--o{ workspace_members : "grants access"
+  users ||--o{ user_identities : "linked to"
+  users ||--o{ sessions : owns
+  users ||--o{ workspace_members : "belongs to"
   documents ||--o{ chunks : "split into"
   documents ||--o| artifacts : "body of"
   chunks ||--|| chunks_fts : "rowid, by trigger"
@@ -379,6 +394,44 @@ erDiagram
     json checker
     datetime updated_at
   }
+  users {
+    text id PK
+    text username UK
+    text email UK
+    text display_name
+    text password_hash
+    text role "admin, member"
+    bool is_active
+    bool is_breakglass_admin
+    datetime created_at
+    datetime updated_at
+  }
+  user_identities {
+    text id PK
+    text user_id FK
+    text provider
+    text provider_subject
+    datetime created_at
+  }
+  sessions {
+    text id PK
+    text user_id FK
+    text token_hash UK
+    text auth_method
+    datetime created_at
+    datetime expires_at
+    datetime last_seen_at
+    datetime revoked_at
+    text user_agent
+    text ip_address
+  }
+  workspace_members {
+    int workspace_id PK, FK
+    text user_id PK, FK
+    text role "owner, editor, viewer"
+    datetime created_at
+    datetime updated_at
+  }
 ```
 
 ## Revisions
@@ -414,6 +467,8 @@ erDiagram
 | `0030` | `0030_speech_to_text_slot.py` | `selected_models` rebuilt so `speech_to_text` is a type and `audiocpp` may hold it beside `audio_gen`, carrying every column, `0019`'s `settings` included, which `0018`'s rebuild predates; downgrading drops a `speech_to_text` selection |
 | `0033` | `0033_job_settings.py` | `job_settings`, one row per job: the firm's settings and the checker model; downgrading drops it |
 | `0035` | `0035_elevenlabs_connection.py` | `provider_connections.auth_kind` accepts `elevenlabs`; the table rebuilt, as `0031` did; downgrading deletes those connections |
+| `0036` | `0036_opencode_console_urls.py` | saved OpenCode connections on the old default URLs moved to the Console's documented inference URLs |
+| `0037` | `0037_multiuser_auth_tables.py` | `users`, `user_identities`, `sessions` and `workspace_members` for container multi-user auth and workspace RBAC; existing tables untouched; downgrading drops the four tables |
 
 - Before the API applies a pending revision to an existing database, `upgrade_to_head` writes a `VACUUM INTO` copy to `<data>/backups/<from>-<to>.db` (via `.partial`, renamed once complete) and keeps the newest two ([`migration_snapshot.py`](../../surfsense_local/backend/shared/migration_snapshot.py)). A new database or one at head writes none. If the copy fails, nothing migrates and the API start fails with the reason. To restore: quit SurfSense, replace `surfsense.db` with the snapshot, and start the app.
 - Migrations run on every API start and are idempotent. Autogenerate is off: it renders a rename as a drop plus an add, which deletes a column's data silently, and `env.py` carries no `target_metadata`, so it cannot be used by accident.

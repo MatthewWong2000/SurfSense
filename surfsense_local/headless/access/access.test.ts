@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 
+import type { AuthMode } from "../sign-in-mode.ts"
 import { handOverToApp, setPassword } from "./password-store.ts"
 import { startAccess } from "./server.ts"
 
@@ -31,6 +32,7 @@ async function serve(
     fromSetup?: boolean
     allowedHosts?: string
     signInOff?: boolean
+    authMode?: AuthMode
   } = {},
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), "surfsense-access-"))
@@ -40,6 +42,7 @@ async function serve(
     secret: "a".repeat(64),
     allowedHosts: options.allowedHosts ?? "",
     signInOff: options.signInOff ?? false,
+    authMode: options.authMode,
     gateway: () => GATEWAY,
   })
   t.after(() => {
@@ -351,4 +354,34 @@ test("the workers' internal routes are refused to every browser, signed in or no
   assert.equal(await verify("/api/internal/events", { cookie }), 403)
   assert.equal(await verify("/%61pi/internal/events", { cookie }), 403)
   assert.equal(await open.verify("/api/internal/events"), 403)
+})
+
+test("in multiuser mode, /verify keeps 403 internal and host blocks while handing session checks to FastAPI", async (t) => {
+  const { ask, verify } = await serve(t, {
+    authMode: "multiuser",
+    allowedHosts: "surfsense.lan",
+  })
+
+  assert.equal(await verify("/api/internal/events", LAN), 403)
+  assert.equal(await verify("/%61pi/internal/events", LAN), 403)
+  assert.equal(await verify("/", { host: "attacker.example", client: "192.168.1.30" }), 403)
+  assert.equal(await verify("/api/auth/login", { host: "attacker.example", client: "192.168.1.30" }), 403)
+
+  assert.equal(await verify("/api/workspaces", LAN), 200)
+  assert.equal(await verify("/api/auth/oidc/adfs-corp/callback?code=c&state=s", LAN), 200)
+
+  const state = await ask({ path: "/access/state", ...LAN })
+  assert.deepEqual(await state.response.json(), {
+    password: false,
+    signedIn: false,
+    host: false,
+    source: null,
+    signInOff: false,
+    authMode: "multiuser",
+  })
+
+  for (const path of ["/access/sign-in", "/access/sign-out", "/access/password"]) {
+    const res = await ask({ method: "POST", path, ...LAN, body: { password: PASSWORD } })
+    assert.equal(res.status, 409, path)
+  }
 })

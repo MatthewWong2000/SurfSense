@@ -17,7 +17,7 @@ const path = require("node:path")
 const [entry, queue] = process.argv.slice(2)
 const name = path.basename(process.argv[1])
 const role = name === "llama-server" || name === "caddy" ? name : entry === "main.py" ? "api" : "worker-" + queue
-const keys = ["HF_HUB_OFFLINE", "SURFSENSE_LOCAL_SIGNED_REGISTRY", "SURFSENSE_LOCAL_RUNTIME", "HOME", "SURFSENSE_LOCAL_SECRET", "SURFSENSE_LOCAL_DATA_DIR", "SURFSENSE_PASSWORD", "SURFSENSE_LOCAL_DOMAIN"]
+const keys = ["HF_HUB_OFFLINE", "SURFSENSE_LOCAL_SIGNED_REGISTRY", "SURFSENSE_LOCAL_RUNTIME", "HOME", "SURFSENSE_LOCAL_SECRET", "SURFSENSE_LOCAL_DATA_DIR", "SURFSENSE_PASSWORD", "SURFSENSE_LOCAL_DOMAIN", "SURFSENSE_LOCAL_AUTH_MODE", "SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS"]
 fs.writeFileSync(path.join(process.env.FAKE_LOG, role + ".json"),
   JSON.stringify({
     pid: process.pid,
@@ -274,6 +274,38 @@ test("SURFSENSE_AUTH=none turns sign-in off, and the log warns of it", { skip },
   })
   assert.equal(((await state.json()) as { signInOff: boolean }).signInOff, true)
   assert.match(stderr, /sign-in is off/i)
+  run.child.kill("SIGTERM")
+  assert.equal(await run.exited, 0)
+})
+
+test("SURFSENSE_AUTH=multiuser configures the API and workers, writes no access.json, and hides SURFSENSE_PASSWORD", { skip }, async (t) => {
+  const run = startHeadless(t, {
+    caddy: true,
+    env: {
+      SURFSENSE_AUTH: "multiuser",
+      SURFSENSE_PASSWORD: "correct horse battery", // pragma: allowlist secret
+    },
+  })
+  await run.ready
+  const children = await recorded(run.log, 5)
+  for (const name of ["api", "worker-ingest", "worker-studio", "worker-plugins"]) {
+    assert.equal(children[name]?.env.SURFSENSE_LOCAL_AUTH_MODE, "multiuser", name)
+    assert.equal(children[name]?.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS, "15000", name)
+    assert.equal(children[name]?.env.SURFSENSE_PASSWORD, undefined, name)
+  }
+  assert.equal(existsSync(join(run.dataDir, "access.json")), false)
+  const port = children.caddy?.caddy.SURFSENSE_ACCESS_PORT
+  const state = await fetch(`http://127.0.0.1:${port}/access/state`, {
+    headers: { "X-Forwarded-Host": "localhost:4929", "X-Forwarded-For": "127.0.0.1" },
+  })
+  assert.deepEqual(await state.json(), {
+    password: false,
+    signedIn: false,
+    host: true,
+    source: null,
+    signInOff: false,
+    authMode: "multiuser",
+  })
   run.child.kill("SIGTERM")
   assert.equal(await run.exited, 0)
 })

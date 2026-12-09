@@ -244,3 +244,30 @@ test("an install that never moved anything sets none of the storage variables", 
   assert.equal(env.SURFSENSE_LOCAL_EMBEDDING_MODELS_DIR, undefined)
   assert.equal(env.SURFSENSE_LOCAL_SHELL_SETTINGS_DIR, undefined)
 })
+
+test("multi-user auth mode and SQLite busy timeout reach the API and all three workers when set", () => {
+  const ctx = withAudio()
+  const specs = () => [apiSpec(ctx), ...WORKER_QUEUES.map((queue) => workerSpec(ctx, queue))]
+  const beforeMode = process.env.SURFSENSE_LOCAL_AUTH_MODE
+  const beforeTimeout = process.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS
+  try {
+    delete process.env.SURFSENSE_LOCAL_AUTH_MODE
+    delete process.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS
+    for (const spec of specs()) {
+      assert.equal(spec.env.SURFSENSE_LOCAL_AUTH_MODE, undefined, spec.name)
+      assert.equal(spec.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS, undefined, spec.name)
+    }
+
+    process.env.SURFSENSE_LOCAL_AUTH_MODE = "multiuser"
+    process.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS = "15000"
+    for (const spec of specs()) {
+      assert.equal(spec.env.SURFSENSE_LOCAL_AUTH_MODE, "multiuser", spec.name)
+      assert.equal(spec.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS, "15000", spec.name)
+    }
+  } finally {
+    if (beforeMode === undefined) delete process.env.SURFSENSE_LOCAL_AUTH_MODE
+    else process.env.SURFSENSE_LOCAL_AUTH_MODE = beforeMode
+    if (beforeTimeout === undefined) delete process.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS
+    else process.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS = beforeTimeout
+  }
+})

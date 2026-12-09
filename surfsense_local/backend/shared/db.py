@@ -19,6 +19,11 @@ from sqlalchemy import (
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
+from shared.config import (
+    MAX_SQLITE_BUSY_TIMEOUT_MS,
+    MIN_SQLITE_BUSY_TIMEOUT_MS,
+    resolve_sqlite_busy_timeout_ms,
+)
 from shared.sqlite import enable_wal, require_load_extension
 
 # SQLite is the only backend that lets constraints stay unnamed, and Alembic's
@@ -67,6 +72,7 @@ def import_models() -> None:
     """
     import modules.agent.engines.claude_code.models
     import modules.artifacts.models
+    import modules.auth.models
     import modules.chat.models
     import modules.chunks.models
     import modules.documents.models
@@ -108,7 +114,11 @@ def _apply_pragmas(dbapi_connection: Any, _record: Any) -> None:
 
     cursor = dbapi_connection.cursor()
     # First, so what follows waits for a concurrent writer instead of failing.
-    cursor.execute("PRAGMA busy_timeout = 5000")
+    # 15000 ms in multi-user containers reduces transient lock failures (not multi-writer scaling).
+    timeout_ms = int(resolve_sqlite_busy_timeout_ms())
+    if not (MIN_SQLITE_BUSY_TIMEOUT_MS <= timeout_ms <= MAX_SQLITE_BUSY_TIMEOUT_MS):
+        raise ValueError(f"sqlite_busy_timeout_ms out of range: {timeout_ms}")
+    cursor.execute(f"PRAGMA busy_timeout = {timeout_ms}")
     cursor.execute("PRAGMA foreign_keys = ON")
     # A checkpoint resets the log but never shrinks the file, and a sidecar
     # killed on Windows never deletes it: past this a reset truncates it.

@@ -2,7 +2,12 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 5000
+MIN_SQLITE_BUSY_TIMEOUT_MS = 1000
+MAX_SQLITE_BUSY_TIMEOUT_MS = 60000
 
 
 class StorageSettings(BaseSettings):
@@ -14,6 +19,12 @@ class StorageSettings(BaseSettings):
     # Electron says so when the drive holding the user's chosen models folder is
     # not connected; downloads wait rather than land on another drive.
     model_storage_unavailable: bool = False
+    # Upper wait ceiling to absorb transient write locks, not multi-writer scaling.
+    sqlite_busy_timeout_ms: int = Field(
+        default=DEFAULT_SQLITE_BUSY_TIMEOUT_MS,
+        ge=MIN_SQLITE_BUSY_TIMEOUT_MS,
+        le=MAX_SQLITE_BUSY_TIMEOUT_MS,
+    )
 
     @property
     def shell_settings_dir(self) -> Path:
@@ -201,6 +212,13 @@ def get_agent_settings() -> AgentSettings:
 def get_storage_settings() -> StorageSettings:
     """Cached so the environment is parsed once, not per dependency call."""
     return StorageSettings()
+
+
+def resolve_sqlite_busy_timeout_ms() -> int:
+    """Resolve busy_timeout in ms, picking up live env overrides without resetting cached data_dir."""
+    if "SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS" in os.environ:
+        return StorageSettings().sqlite_busy_timeout_ms
+    return get_storage_settings().sqlite_busy_timeout_ms
 
 
 @lru_cache

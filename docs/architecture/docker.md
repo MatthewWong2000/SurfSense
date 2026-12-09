@@ -9,7 +9,7 @@ The desktop app's stack without Electron, as one container, `ghcr.io/modsetter/s
 |---|---|---|
 | Images | `surfsense-backend`, `surfsense-web`, `surfsense-sandbox` | `surfsense`, one image |
 | Services | Postgres, Redis, Zero, SearxNG, OpenSandbox, Caddy, backend, two Celery processes, frontend | one |
-| Accounts | yes | one password, no accounts: one user, as on the desktop |
+| Accounts | yes | one password by default, or per-user accounts in `SURFSENSE_AUTH=multiuser` ([Docker access](docker-access.md)) |
 | Models | remote providers | the desktop catalog: llama.cpp, sd.cpp, audio.cpp on the CPU, plus remote connections |
 | Data | Postgres and an object store | one `/data` volume, the desktop's `~/.surfsense` layout |
 | License | none | the desktop's offline Keygen license |
@@ -81,7 +81,7 @@ surfsense_local/
 1. **The context.** `context-from-env.ts` sets every `BootContext` field: `packaged: false`, the backend and runtime folders under `/app`, `dataDir` from `SURFSENSE_LOCAL_DATA_DIR` (default `/data`), and the models folder.
 2. **The secret, before boot.** `SURFSENSE_LOCAL_SECRET`, else `/data/secret`, created once with mode 600 and never regenerated ([`secret.ts`](../../surfsense_local/headless/secret.ts)). Node settles it before any Python starts, so no two processes race to create it.
 3. **The container's environment** ([`container-env.ts`](../../surfsense_local/headless/container-env.ts)): `HF_HUB_OFFLINE=1`, since the bundled models are in the image; `SURFSENSE_LOCAL_SIGNED_REGISTRY=1` (below); `SURFSENSE_LOCAL_RUNTIME=docker`, which the API reads as `in_container()`; and `HOME=/data/home`, so what a user installs in the container keeps across updates.
-4. **Settings that stop it at start, saying why:** a `SURFSENSE_TLS` it cannot serve ([`tls-mode.ts`](../../surfsense_local/headless/tls-mode.ts)), and a `SURFSENSE_AUTH` other than empty or `none` ([`sign-in-mode.ts`](../../surfsense_local/headless/sign-in-mode.ts)).
+4. **Settings that stop it at start, saying why:** a `SURFSENSE_TLS` it cannot serve ([`tls-mode.ts`](../../surfsense_local/headless/tls-mode.ts)), and a `SURFSENSE_AUTH` other than empty, `multiuser` or `none` ([`sign-in-mode.ts`](../../surfsense_local/headless/sign-in-mode.ts)).
 5. **Boot and health.** `bootSidecars`, then `/health` within 60 s. Then, when `SURFSENSE_LOCAL_CADDYFILE` names a Caddyfile, as the image does, the access service and Caddy as one more sidecar; a checkout runs the API alone. Caddy gets the API's port, the access service's, the SPA's folder and a fixed port for ChatGPT's sign-in listener, given to the API as `SURFSENSE_LOCAL_CHATGPT_CALLBACK_PORT` ([`caddy.ts`](../../surfsense_local/headless/caddy.ts)); its exit ends the process non-zero, as the API's does. `/data/api-url` is written as on the desktop, so `surfsense-plugins invoke` works inside the container.
 6. **The password.** `SURFSENSE_PASSWORD`, read once and deleted from the environment, sets it; without it, the log says how to create one ([Docker access](docker-access.md)).
 7. **Signals and exit.** SIGTERM and SIGINT stop the watchers, then every child's process group. The API exiting stops the container with a non-zero code, so Compose's `restart:` applies; any other sidecar is restarted by the supervisor.
@@ -175,7 +175,7 @@ The hosted page at `plugins.surfsense.com/oauth/callback` stays loopback-only: f
 
 ## Data and license
 
-- `/data` holds what `~/.surfsense` holds: `surfsense.db`, `huey.db`, `secret`, `access.json`, `models/`, `embeddings/`, `images/`, `audio/`, `agent/`, `data/workspaces/`, `plugins/`, `plugin-registry/`, `job-packs/`, `imports/`, `backups/`, `runtime/office/`, and `home/`. Backing up is copying the volume.
+- `/data` holds what `~/.surfsense` holds: `surfsense.db`, `huey.db`, `secret`, `access.json` (single-password mode), optional `auth-providers.json` and read-only enterprise CA bundles under `certs/` (`SURFSENSE_AUTH=multiuser`), `models/`, `embeddings/`, `images/`, `audio/`, `agent/`, `data/workspaces/`, `plugins/`, `plugin-registry/`, `job-packs/`, `imports/`, `backups/`, `runtime/office/`, and `home/`. Backing up is copying the volume.
 - Migrations run when the API starts, after a backup to `backups/` ([ADR 0005](../adr/0005-hand-written-migrations.md)); workers never migrate.
 - The license is entered in the app and verified offline with the keys built into the image. It has no machine binding ([ADR 0019](../adr/0019-offline-licenses.md)), so the same license works on a desktop and a server.
 - A license's job packs download into `job-packs/`, as on the desktop ([jobs](jobs.md#delivery)). Import pack file uploads the `.zip` from the browser, since the container reads no path on the user's computer.
@@ -211,7 +211,8 @@ The hosted page at `plugins.surfsense.com/oauth/callback` stays loopback-only: f
 | `SURFSENSE_VERSION`, `SURFSENSE_VARIANT`, `SURFSENSE_IMAGE` | which image: a tag such as `2.4.0` or `latest`; the variant is empty for CPU |
 | `SURFSENSE_PORT`, `SURFSENSE_HTTPS_PORT` | the published ports, 4929 and 4943; the first is also `SURFSENSE_LOCAL_PUBLIC_PORT`, which sign-ins send the browser back to |
 | `SURFSENSE_BIND` | where they publish: `0.0.0.0`, every network, or `127.0.0.1`, this machine |
-| `SURFSENSE_PASSWORD`, `SURFSENSE_AUTH`, `SURFSENSE_ALLOWED_HOSTS` | the password, sign-in on or off, the names answered ([Docker access](docker-access.md)) |
+| `SURFSENSE_PASSWORD`, `SURFSENSE_AUTH`, `SURFSENSE_ALLOWED_HOSTS` | the single password, sign-in mode (default password, `multiuser`, or `none`), and the names answered ([Docker access](docker-access.md)) |
+| `SURFSENSE_LOCAL_AUTH_LOCAL_ENABLED`, `SURFSENSE_LOCAL_AUTH_PROVIDERS_FILE` | optional multi-user sign-in overrides (`SURFSENSE_AUTH=multiuser`): built-in local accounts toggle and path to `auth-providers.json` (with custom CA bundles mounted read-only under `/data/certs/`) |
 | `SURFSENSE_TLS`, `SURFSENSE_DOMAIN` | HTTPS on a LAN, or for a public domain |
 | `SURFSENSE_SECRET` | the secret, kept outside the volume when set |
 

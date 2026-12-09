@@ -38,6 +38,13 @@ function pythonEnv(ctx: SidecarContext): Record<string, string> {
     ...(ctx.modelStorageUnavailable && {
       SURFSENSE_LOCAL_MODEL_STORAGE_UNAVAILABLE: "1",
     }),
+    ...(process.env.SURFSENSE_LOCAL_AUTH_MODE && {
+      SURFSENSE_LOCAL_AUTH_MODE: process.env.SURFSENSE_LOCAL_AUTH_MODE,
+    }),
+    ...(process.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS && {
+      SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS:
+        process.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS,
+    }),
     ...(ctx.packaged && { HF_HUB_OFFLINE: "1" }),
     ...(ctx.llamacppUrl && { SURFSENSE_LOCAL_LLAMACPP_BASE_URL: ctx.llamacppUrl }),
     ...(ctx.llamacppModelsDir && {

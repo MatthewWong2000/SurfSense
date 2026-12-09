@@ -14,6 +14,8 @@ services:
       - "${SURFSENSE_BIND:-0.0.0.0}:${SURFSENSE_HTTPS_PORT:-4943}:443"
     volumes:
       - surfsense_data:/data
+      # Optional: read-only enterprise root CA bundle directory for on-prem AD FS / TLS.
+      # - ./certs:/data/certs:ro
     environment:
       # Sign-ins send the browser back through the published port.
       SURFSENSE_LOCAL_PUBLIC_PORT: ${SURFSENSE_PORT:-4929}
@@ -23,7 +25,12 @@ services:
       SURFSENSE_PASSWORD: ${SURFSENSE_PASSWORD:-}
       SURFSENSE_ALLOWED_HOSTS: ${SURFSENSE_ALLOWED_HOSTS:-}
       # none: your own proxy or VPN signs people in, and SurfSense never asks.
+      # multiuser: per-user accounts and RBAC (Phase 1 fails closed with 503 except /health).
       SURFSENSE_AUTH: ${SURFSENSE_AUTH:-}
+      SURFSENSE_LOCAL_AUTH_LOCAL_ENABLED: ${SURFSENSE_LOCAL_AUTH_LOCAL_ENABLED:-}
+      SURFSENSE_LOCAL_AUTH_PROVIDERS_FILE: ${SURFSENSE_LOCAL_AUTH_PROVIDERS_FILE:-}
+      # Optional: path inside the container to a custom CA bundle (for example /data/certs/corp-ca.pem).
+      # SSL_CERT_FILE: /data/certs/corp-ca.pem
       SURFSENSE_TLS: ${SURFSENSE_TLS:-}
       SURFSENSE_DOMAIN: ${SURFSENSE_DOMAIN:-}
       # Plain HTTP on another address redirects to HTTPS on this, the published port.

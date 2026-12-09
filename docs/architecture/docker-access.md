@@ -2,7 +2,7 @@
 
 Who can open the Docker image's SurfSense, and how. Every instance asks for one password, created the first time it is opened. The server's setup can turn sign-in off, and then anyone who can reach SurfSense can use it. None of this exists on the desktop: Electron never runs the access service, and the frontend shows its screens only in the Docker build (`IN_CONTAINER`).
 
-**Code:** [`headless/access/`](../../surfsense_local/headless/access/), [`headless/sign-in-mode.ts`](../../surfsense_local/headless/sign-in-mode.ts), [`headless/main.ts`](../../surfsense_local/headless/main.ts), [`frontend/src/features/access/`](../../surfsense_local/frontend/src/features/access/), `forward_auth` in [`routes.caddy`](../../docker/surfsense/caddy/routes.caddy)
+**Code:** [`headless/access/`](../../surfsense_local/headless/access/), [`headless/sign-in-mode.ts`](../../surfsense_local/headless/sign-in-mode.ts), [`headless/main.ts`](../../surfsense_local/headless/main.ts), [`modules/auth/`](../../surfsense_local/backend/modules/auth/), [`frontend/src/features/access/`](../../surfsense_local/frontend/src/features/access/), `forward_auth` in [`routes.caddy`](../../docker/surfsense/caddy/routes.caddy)
 **Decisions:** [ADR 0074](../adr/0074-docker-sign-in-is-a-surfsense-page-that-caddy-enforces.md)
 **Also:** [Docker](docker.md), the container this guards
 
@@ -13,7 +13,8 @@ Who can open the Docker image's SurfSense, and how. Every instance asks for one 
 - **A name not in `SURFSENSE_ALLOWED_HOSTS` is refused,** when the list is set, whether or not sign-in is on: a page rebinding its own name to this address never names one of ours. Empty, any name passes this check.
 - **Without a session, only the app's files, `/api/health`, `/access/*` and the sign-in callbacks pass.** The app's files load, carry no data, and show the setup or the sign-in. The callbacks are guarded by their own `state` and PKCE.
 - **No password yet is the same as signed out:** the API answers 401, and the app shows its setup.
-- **`SURFSENSE_AUTH=none` turns all of that off:** every allowed name gets everything, and the log warns at every start. Who can reach it is then up to `SURFSENSE_BIND`, `SURFSENSE_ALLOWED_HOSTS` and anything in front: this machine alone, a VPN, or a proxy with its own login. Any other value stops the container at start, saying why.
+- **`SURFSENSE_AUTH=none` turns all of that off:** every allowed name gets everything, and the log warns at every start. Who can reach it is then up to `SURFSENSE_BIND`, `SURFSENSE_ALLOWED_HOSTS` and anything in front: this machine alone, a VPN, or a proxy with its own login.
+- **`SURFSENSE_AUTH=multiuser` hands user sessions to FastAPI while keeping the edge blocks in `headless/access`:** `/verify` still refuses `/api/internal/*` (403) and any host outside `SURFSENSE_ALLOWED_HOSTS` (403), then returns 200 so FastAPI can enforce `surfsense_user_session` (`HttpOnly`, `SameSite=Lax`) and workspace RBAC. `headless/main.ts` skips `/data/access.json`, passes `SURFSENSE_LOCAL_AUTH_MODE=multiuser` and a 15-second default `SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS=15000` to the API and all three Huey workers, reports `authMode: "multiuser"` on `GET /access/state`, and closes single-password `POST /access/*` routes with `409`. **Phase 1 fail-closed status:** until Phase 2 mounts the `/auth/*` endpoints and RBAC dependencies, [`api/main.py`](../../surfsense_local/backend/api/main.py) refuses every non-`/health` request with `503 Service Unavailable` when `multiuser_enabled()` is true. Any `SURFSENSE_AUTH` value other than empty, `none` or `multiuser` stops the container at start, saying why.
 
 ## Where the password lives
 
@@ -120,10 +121,10 @@ five wrong tries from one client within a minute ──► 429 with Retry-After
 
 | Route | Does |
 |---|---|
-| `GET /verify` | Caddy's `forward_auth` question: 200, 401 or 403 |
-| `GET /access/state` | `password`, `signedIn`, `host`, `source` (`app`, `setup` or null), `signInOff` |
-| `POST /access/password` | `{password}` creates the first one; `{current, password}` changes it; 409 when the setup owns it; 422 under 8 characters |
-| `POST /access/sign-in`, `/access/sign-out` | sets or clears the session cookie; both refuse a cross-site `Origin` |
+| `GET /verify` | Caddy's `forward_auth` question: 200, 401 or 403 (`multiuser` keeps the 403 checks and hands session verification to FastAPI) |
+| `GET /access/state` | `password`, `signedIn`, `host`, `source` (`app`, `setup` or null), `signInOff` (plus `authMode: "multiuser"` only when `SURFSENSE_AUTH=multiuser`) |
+| `POST /access/password` | `{password}` creates the first one; `{current, password}` changes it; 409 when the setup owns it or in `multiuser` mode; 422 under 8 characters |
+| `POST /access/sign-in`, `/access/sign-out` | sets or clears the single-password session cookie (409 in `multiuser` mode); both refuse a cross-site `Origin` |
 
 ## The screens
 

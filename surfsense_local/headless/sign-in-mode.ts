@@ -1,10 +1,18 @@
-// Whether the access service asks for a password: always, unless the server's
-// setup says its own proxy or VPN signs people in (SURFSENSE_AUTH=none).
+// How container sign-in runs: single shared password (default), multi-user accounts
+// handled by FastAPI (SURFSENSE_AUTH=multiuser), or off behind an external proxy (SURFSENSE_AUTH=none).
 type Env = Record<string, string | undefined>
 
-export function signInOff(env: Env): boolean {
+export type AuthMode = "password" | "none" | "multiuser"
+
+export function authMode(env: Env): AuthMode {
   const auth = env.SURFSENSE_AUTH?.trim()
-  if (!auth) return false
-  if (auth === "none") return true
-  throw new Error(`SURFSENSE_AUTH is "${auth}"; leave it empty for sign-in, or set "none" to turn it off`)
+  if (!auth) return "password"
+  if (auth === "none" || auth === "multiuser") return auth
+  throw new Error(
+    `SURFSENSE_AUTH is "${auth}"; leave it empty for sign-in, set "multiuser" for accounts, or set "none" to turn it off`,
+  )
+}
+
+export function signInOff(env: Env): boolean {
+  return authMode(env) === "none"
 }
