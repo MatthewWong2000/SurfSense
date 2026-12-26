@@ -212,7 +212,7 @@ The hosted page at `plugins.surfsense.com/oauth/callback` stays loopback-only: f
 | `SURFSENSE_PORT`, `SURFSENSE_HTTPS_PORT` | the published ports, 4929 and 4943; the first is also `SURFSENSE_LOCAL_PUBLIC_PORT`, which sign-ins send the browser back to |
 | `SURFSENSE_BIND` | where they publish: `0.0.0.0`, every network, or `127.0.0.1`, this machine |
 | `SURFSENSE_PASSWORD`, `SURFSENSE_AUTH`, `SURFSENSE_ALLOWED_HOSTS` | the single password, sign-in mode (default password, `multiuser`, or `none`), and the names answered ([Docker access](docker-access.md)) |
-| `SURFSENSE_LOCAL_AUTH_LOCAL_ENABLED`, `SURFSENSE_LOCAL_AUTH_PROVIDERS_FILE` | optional multi-user sign-in overrides (`SURFSENSE_AUTH=multiuser`): built-in local accounts toggle and path to `auth-providers.json` (with custom CA bundles mounted read-only under `/data/certs/`) |
+| `SURFSENSE_LOCAL_AUTH_LOCAL_ENABLED`, `SURFSENSE_LOCAL_AUTH_PROVIDERS_FILE`, `SURFSENSE_LOCAL_AUTH_SESSION_TTL_SECONDS`, `SURFSENSE_LOCAL_AUTH_SCRYPT_MAX_CONCURRENT` | optional multi-user sign-in overrides (`SURFSENSE_AUTH=multiuser`): built-in local accounts toggle, path to `auth-providers.json` (with custom CA bundles mounted read-only under `/data/certs/`), absolute session TTL in seconds (`300..604800`, default `28800`), and per-process scrypt concurrency cap (`1..8`, default `2`) |
 | `SURFSENSE_TLS`, `SURFSENSE_DOMAIN` | HTTPS on a LAN, or for a public domain |
 | `SURFSENSE_SECRET` | the secret, kept outside the volume when set |
 

@@ -263,11 +263,47 @@ test("multi-user auth mode and SQLite busy timeout reach the API and all three w
     for (const spec of specs()) {
       assert.equal(spec.env.SURFSENSE_LOCAL_AUTH_MODE, "multiuser", spec.name)
       assert.equal(spec.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS, "15000", spec.name)
+      assert.equal(spec.env.SURFSENSE_LOCAL_TRUSTED_PROXIES, undefined, spec.name)
+      assert.equal(spec.env["X-SurfSense-Internal-Key"], undefined, spec.name)
     }
   } finally {
     if (beforeMode === undefined) delete process.env.SURFSENSE_LOCAL_AUTH_MODE
     else process.env.SURFSENSE_LOCAL_AUTH_MODE = beforeMode
     if (beforeTimeout === undefined) delete process.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS
     else process.env.SURFSENSE_LOCAL_SQLITE_BUSY_TIMEOUT_MS = beforeTimeout
+  }
+})
+
+test("stage 2 multi-user session TTL, local toggle, and providers file reach Python sidecars when set", () => {
+  const ctx = withAudio()
+  const specs = () => [apiSpec(ctx), ...WORKER_QUEUES.map((queue) => workerSpec(ctx, queue))]
+  const keys = [
+    "SURFSENSE_LOCAL_AUTH_SESSION_TTL_SECONDS",
+    "SURFSENSE_LOCAL_AUTH_LOCAL_ENABLED",
+    "SURFSENSE_LOCAL_AUTH_PROVIDERS_FILE",
+    "SURFSENSE_LOCAL_AUTH_SCRYPT_MAX_CONCURRENT",
+  ] as const
+  const saved = new Map<string, string | undefined>()
+  for (const key of keys) saved.set(key, process.env[key])
+  try {
+    for (const key of keys) delete process.env[key]
+    for (const spec of specs()) {
+      for (const key of keys) assert.equal(spec.env[key], undefined, `${spec.name}:${key}`)
+    }
+    process.env.SURFSENSE_LOCAL_AUTH_SESSION_TTL_SECONDS = "28800"
+    process.env.SURFSENSE_LOCAL_AUTH_LOCAL_ENABLED = "false"
+    process.env.SURFSENSE_LOCAL_AUTH_PROVIDERS_FILE = "/data/auth-providers.json"
+    process.env.SURFSENSE_LOCAL_AUTH_SCRYPT_MAX_CONCURRENT = "2"
+    for (const spec of specs()) {
+      assert.equal(spec.env.SURFSENSE_LOCAL_AUTH_SESSION_TTL_SECONDS, "28800", spec.name)
+      assert.equal(spec.env.SURFSENSE_LOCAL_AUTH_LOCAL_ENABLED, "false", spec.name)
+      assert.equal(spec.env.SURFSENSE_LOCAL_AUTH_PROVIDERS_FILE, "/data/auth-providers.json", spec.name)
+      assert.equal(spec.env.SURFSENSE_LOCAL_AUTH_SCRYPT_MAX_CONCURRENT, "2", spec.name)
+    }
+  } finally {
+    for (const [key, val] of saved) {
+      if (val === undefined) delete process.env[key]
+      else process.env[key] = val
+    }
   }
 })

@@ -5,6 +5,8 @@ from fastapi import Depends, Request
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
+from shared.db import read_only_transaction
+
 
 def get_session(request: Request) -> Iterator[Session]:
     """One session per request, committed only if the handler returned cleanly."""
@@ -52,5 +54,24 @@ async def transact_fresh[T](
             result = work(session, *args)
             session.commit()
             return result
+
+    return await run_in_threadpool(run)
+
+
+async def read_fresh[T](
+    sessions: sessionmaker[Session], work: Callable[..., T], *args: object
+) -> T:
+    """Read-only WAL snapshot work off the event loop without taking BEGIN IMMEDIATE."""
+
+    def run() -> T:
+        token = read_only_transaction.set(True)
+        try:
+            with sessions() as session:
+                try:
+                    return work(session, *args)
+                finally:
+                    session.rollback()
+        finally:
+            read_only_transaction.reset(token)
 
     return await run_in_threadpool(run)

@@ -26,6 +26,8 @@ from modules.agent.engines.both_sessions import thread_turns_of
 from modules.agent.engines.handover.take_over import take_over
 from modules.agent.engines.thread_engine import every_engine, selected_engine
 from modules.agent.thread_folder.layout import remove_thread_folder
+from modules.auth.access_policy import STAGE2_ALLOWED_CHAT_PROVIDERS
+from modules.auth.config import multiuser_enabled
 from modules.chat.budget import (
     IMAGE_TOKENS,
     answer_max_tokens,
@@ -67,6 +69,8 @@ from modules.llm.activity import ModelBusyError, model_activity, model_key
 from modules.llm.admission.pool import Priority
 from modules.llm.admission.waiting import wait_in_line
 from modules.llm.capability.modes import ChatMode
+from modules.llm.model_type import ModelType
+from modules.llm.models import SelectedModel
 from modules.llm.providers import llamacpp
 from modules.llm.providers.protocols import Generator
 from modules.llm.providers.types import Message, PlanUsage
@@ -108,6 +112,14 @@ async def create_thread(
     Agentic asked for and refused is a 409, or a 503 when the agent does not
     start, and no thread is left behind.
     """
+    if multiuser_enabled() and payload.mode is ChatMode.AGENTIC:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "stage2_feature_disabled",
+                "message": "Agentic chat is disabled in Stage 2 multi-user mode.",
+            },
+        )
     try:
         opening = await new_thread_mode(session, payload.mode)
     except AgenticRefusedError as refused:
@@ -115,6 +127,14 @@ async def create_thread(
             status.HTTP_409_CONFLICT,
             detail={"code": refused.code, "message": str(refused)},
         ) from refused
+    if multiuser_enabled() and opening.mode is ChatMode.AGENTIC:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "stage2_feature_disabled",
+                "message": "Agentic chat is disabled in Stage 2 multi-user mode.",
+            },
+        )
     thread = await transact(
         session, _new_thread, workspace.id, payload.title, payload.source_scope
     )
@@ -181,6 +201,14 @@ def update_thread(thread: ThreadDep, payload: ThreadUpdate) -> ChatThread:
 async def list_messages(
     thread: ThreadDep, session: SessionDep, launch_key: LaunchKeyDep, runs: ChatRunsDep
 ) -> Sequence[ChatMessage] | list[dict]:
+    if multiuser_enabled() and thread.uses_agent:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "stage2_feature_disabled",
+                "message": "Agentic chat is disabled in Stage 2 multi-user mode.",
+            },
+        )
     if thread.uses_agent:
         answering = runs.get(thread.id) is not None
         return await thread_turns_of(
@@ -197,6 +225,14 @@ async def list_messages(
 async def delete_thread(
     thread: ThreadDep, session: SessionDep, runs: ChatRunsDep
 ) -> Response:
+    if multiuser_enabled() and thread.uses_agent:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "stage2_feature_disabled",
+                "message": "Agentic chat is disabled in Stage 2 multi-user mode.",
+            },
+        )
     workspace_id, thread_id = thread.workspace_id, thread.id
     # First, so a reply never writes into a thread that is gone; the lock the
     # thread's lookup took is let go, or the reply could not store its end.
@@ -259,6 +295,14 @@ async def send_message(
     runs: ChatRunsDep,
     request: Request,
 ) -> StreamingResponse:
+    if multiuser_enabled() and thread.uses_agent:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "stage2_feature_disabled",
+                "message": "Agentic chat is disabled in Stage 2 multi-user mode.",
+            },
+        )
     if runs.get(thread.id) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "this thread is still answering")
     if thread.uses_agent:
@@ -686,10 +730,34 @@ def _ground(
     """The model to answer with, the turns so far, the passages to cite, the
     failed turn a retry replaces, what the user turn records of the sources it
     used, and how many of them are still being read."""
+    if multiuser_enabled():
+        pre_selected = session.get(SelectedModel, ModelType.TEXT_GEN)
+        if (
+            pre_selected is not None
+            and pre_selected.provider not in STAGE2_ALLOWED_CHAT_PROVIDERS
+        ):
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "code": "stage2_feature_disabled",
+                    "message": "Remote chat providers are disabled in Stage 2 multi-user mode.",
+                },
+            )
     try:
         resolved = resolve_generation(session)
     except ModelResolutionError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    if (
+        multiuser_enabled()
+        and resolved.selection.provider not in STAGE2_ALLOWED_CHAT_PROVIDERS
+    ):
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "stage2_feature_disabled",
+                "message": "Remote chat providers are disabled in Stage 2 multi-user mode.",
+            },
+        )
     # A sent scope is stored and used in this one transaction, so ticking a box
     # and pressing Enter cannot race. An explicit id list keeps today's meaning.
     scope = None

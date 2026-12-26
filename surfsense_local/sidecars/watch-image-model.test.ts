@@ -8,6 +8,7 @@ import test from "node:test"
 
 import { exe } from "./platform.ts"
 import { SDCPP_SIDECAR } from "./sdcpp.ts"
+import { deriveInternalApiKey, INTERNAL_AUTH_HEADER } from "./internal-auth.ts"
 import type { SidecarControl, Sidecars } from "./supervisor.ts"
 import type { SidecarContext, SidecarSpec } from "./types.ts"
 import { watchImageModel } from "./watch-image-model.ts"
@@ -202,4 +203,37 @@ test("watches nothing without an image folder", () => {
 
   assert.equal(typeof stop, "function")
   stop()
+})
+
+test("derives the cross-language HKDF-SHA256 internal key and sends it on polls", async () => {
+  const goldenSecret = "test-secret-0123456789abcdef" // pragma: allowlist secret
+  const goldenKey = "BilTD8LMkO-xG5QDL9pOKCO_xfu7hACsTh8ANI_ADnY" // pragma: allowlist secret
+  assert.equal(deriveInternalApiKey(goldenSecret), goldenKey)
+  assert.equal(deriveInternalApiKey(` \t${goldenSecret}\r\n `), goldenKey)
+  assert.notEqual(deriveInternalApiKey(`\u00a0${goldenSecret}`), goldenKey)
+
+  const { ctx } = staged()
+  let receivedKey: string | undefined
+  const server = http.createServer((request, response) => {
+    receivedKey = request.headers[INTERNAL_AUTH_HEADER.toLowerCase()] as string | undefined
+    response.writeHead(200, { "content-type": "application/json" })
+    response.end(JSON.stringify({ files: [{ flag: "-m", path: "sdxl.gguf" }], args: [] }))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const port = (server.address() as AddressInfo).port
+  const rec = recording()
+  const stop = watchImageModel({
+    ctx: { ...ctx, apiPort: port, secret: goldenSecret },
+    control: rec.control,
+    stopping: () => false,
+    pollMs: 5,
+  })
+  try {
+    await until(() => rec.started.length === 1)
+    assert.equal(receivedKey, goldenKey)
+  } finally {
+    stop()
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
 })

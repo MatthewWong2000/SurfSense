@@ -103,10 +103,23 @@ export function retainInstallFeed(client: QueryClient): () => void {
   feed.holders += 1
   const held = feed
   return () => {
+    if (held.holders <= 0) return
     held.holders -= 1
     if (held.holders === 0) {
       held.stop()
-      feeds.delete(client)
+      if (feeds.get(client) === held) {
+        feeds.delete(client)
+      }
     }
   }
+}
+
+export function stopInstallFeed(client: QueryClient): void {
+  const feed = feeds.get(client)
+  if (feed) {
+    feed.holders = 0
+    feed.stop()
+    feeds.delete(client)
+  }
+  watched.delete(client)
 }

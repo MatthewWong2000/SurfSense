@@ -6,7 +6,8 @@ import { FileIcon, ZoomInIcon, ZoomOutIcon } from "@/components/ui/icons"
 import { Spinner } from "@/components/ui/spinner"
 import { openWordDocument } from "@/features/word-document/open-word-document"
 import { intl } from "@/i18n/intl"
-import { fileUrl, type ArtifactDetail } from "../api"
+import { ApiError, request } from "@/lib/api"
+import { artifactFilePath, type ArtifactDetail } from "../api"
 
 /** Reject before the renderer allocates — keep below the server file limit. */
 const MAX_VIEWER_BYTES = 15 * 1024 * 1024
@@ -39,6 +40,7 @@ export function DocxViewer({
     const host = hostRef.current
     if (!host || !primary) return
 
+    const controller = new AbortController()
     let cancelled = false
     let close = () => {}
     setLoading(true)
@@ -61,21 +63,28 @@ export function DocxViewer({
             )
           )
         }
-        const response = await fetch(
-          fileUrl(artifact.id, "primary", artifact.generation)
-        )
-        if (!response.ok) {
-          throw new Error(
-            intl.formatMessage(
-              {
-                id: "studio_docx_viewer_load_error",
-                defaultMessage: "Could not load document ({status})",
-              },
-              {
-                status: String(response.status),
-              }
-            )
+        let response: Response
+        try {
+          response = await request(
+            artifactFilePath(artifact.id, "primary", artifact.generation),
+            { signal: controller.signal }
           )
+        } catch (cause: unknown) {
+          if (cause instanceof ApiError) {
+            throw new Error(
+              intl.formatMessage(
+                {
+                  id: "studio_docx_viewer_load_error",
+                  defaultMessage: "Could not load document ({status})",
+                },
+                {
+                  status: String(cause.status),
+                }
+              ),
+              { cause }
+            )
+          }
+          throw cause
         }
         const file = await response.arrayBuffer()
         const document = await openWordDocument(file)
@@ -118,6 +127,7 @@ export function DocxViewer({
 
     return () => {
       cancelled = true
+      controller.abort()
       close()
     }
   }, [artifact.id, artifact.generation, primary, retryKey])

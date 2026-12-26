@@ -15,6 +15,8 @@ from sqlalchemy.orm import Session
 
 from api.dependencies import SessionDep, transact
 from modules.artifacts.local_image_demand import local_image_demand
+from modules.auth.access_policy import STAGE2_ALLOWED_LOCAL_PROVIDERS
+from modules.auth.config import multiuser_enabled
 from modules.documents.models import Document, DocumentStatus, DocumentType
 from modules.embedding.active import active_index
 from modules.events.dependencies import EventBrokerDep
@@ -357,6 +359,14 @@ async def set_selection(
     broker: EventBrokerDep,
     request: Request,
 ) -> SelectionRead:
+    if multiuser_enabled() and payload.provider not in STAGE2_ALLOWED_LOCAL_PROVIDERS:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "stage2_feature_disabled",
+                "message": "Only local model providers are allowed in Stage 2 multi-user mode.",
+            },
+        )
     chosen = await choose_model(
         session,
         model_type,

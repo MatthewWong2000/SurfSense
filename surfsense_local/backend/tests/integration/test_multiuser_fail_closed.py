@@ -1,4 +1,4 @@
-"""Phase 1 fail-closed guard when multiuser_enabled() is active before Phase 2 auth routes land."""
+"""Stage 2 default-deny security guard when multiuser_enabled() is active."""
 
 import pytest
 from httpx import AsyncClient
@@ -9,26 +9,26 @@ from modules.auth.config import get_auth_settings
 pytestmark = [pytest.mark.integration, pytest.mark.image]
 
 
-async def test_multiuser_mode_fails_closed_with_503_except_health(
+async def test_multiuser_mode_enforces_default_deny_except_public_health_and_auth_state(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """In container multi-user mode, only /health responds 200; every other route fails closed 503."""
+    """In container multi-user mode, /health and /auth/state respond 200 while unauthenticated APIs fail closed."""
     monkeypatch.setattr(get_settings(), "runtime", "docker")
     monkeypatch.setattr(get_auth_settings(), "auth_mode", "multiuser")
 
     health = await client.get("/health")
     assert health.status_code == 200
     assert health.json() == {"status": "ok"}
+    assert (await client.head("/health")).status_code == 200
+    assert (await client.get("/auth/state")).status_code == 200
 
-    for method, path in (
-        ("GET", "/workspaces"),
-        ("POST", "/workspaces"),
-        ("GET", "/egress"),
-        ("POST", "/internal/events"),
-    ):
-        response = await client.request(method, path)
-        assert response.status_code == 503
-        assert response.json()["detail"]["code"] == "multiuser_unavailable"
+    assert (await client.get("/workspaces")).status_code == 401
+    assert (await client.get("/egress")).status_code == 401
+    assert (
+        await client.post("/workspaces", headers={"Origin": "http://test"})
+    ).status_code == 401
+    assert (await client.post("/workspaces")).status_code == 403
+    assert (await client.post("/internal/events")).status_code == 401
 
 
 async def test_single_user_and_desktop_modes_remain_unblocked(

@@ -25,10 +25,12 @@ services:
       SURFSENSE_PASSWORD: ${SURFSENSE_PASSWORD:-}
       SURFSENSE_ALLOWED_HOSTS: ${SURFSENSE_ALLOWED_HOSTS:-}
       # none: your own proxy or VPN signs people in, and SurfSense never asks.
-      # multiuser: per-user accounts and RBAC (Phase 1 fails closed with 503 except /health).
+      # multiuser: per-user accounts in FastAPI (Stage 2 dev preview only; RBAC and sandboxing land in Stages 3-4).
       SURFSENSE_AUTH: ${SURFSENSE_AUTH:-}
       SURFSENSE_LOCAL_AUTH_LOCAL_ENABLED: ${SURFSENSE_LOCAL_AUTH_LOCAL_ENABLED:-}
       SURFSENSE_LOCAL_AUTH_PROVIDERS_FILE: ${SURFSENSE_LOCAL_AUTH_PROVIDERS_FILE:-}
+      SURFSENSE_LOCAL_AUTH_SESSION_TTL_SECONDS: ${SURFSENSE_LOCAL_AUTH_SESSION_TTL_SECONDS:-}
+      SURFSENSE_LOCAL_AUTH_SCRYPT_MAX_CONCURRENT: ${SURFSENSE_LOCAL_AUTH_SCRYPT_MAX_CONCURRENT:-}
       # Optional: path inside the container to a custom CA bundle (for example /data/certs/corp-ca.pem).
       # SSL_CERT_FILE: /data/certs/corp-ca.pem
       SURFSENSE_TLS: ${SURFSENSE_TLS:-}

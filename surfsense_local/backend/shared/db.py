@@ -131,6 +131,9 @@ def _apply_pragmas(dbapi_connection: Any, _record: Any) -> None:
 # the event loop would stall every request, including the one about to release
 # it, so a transaction opened there is a programming error, not a slow path.
 serving_request: ContextVar[bool] = ContextVar("serving_request", default=False)
+read_only_transaction: ContextVar[bool] = ContextVar(
+    "read_only_transaction", default=False
+)
 
 
 def _on_event_loop() -> bool:
@@ -147,6 +150,10 @@ def _begin(connection: Connection) -> None:
             "SQLite transaction opened on the event loop; "
             "run session work through api.dependencies.transact"
         )
+    if read_only_transaction.get():
+        # Pure WAL read snapshot without taking SQLite's single write lock.
+        connection.exec_driver_sql("BEGIN DEFERRED")
+        return
     # Take the write lock up front: a read-then-write transaction then waits on
     # busy_timeout instead of failing at once with SQLITE_BUSY_SNAPSHOT. The
     # price is that no transaction may stay open across a slow call (a model,

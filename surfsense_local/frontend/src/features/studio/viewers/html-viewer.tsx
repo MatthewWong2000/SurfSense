@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button"
 import { FileIcon } from "@/components/ui/icons"
 import { Spinner } from "@/components/ui/spinner"
 import { intl } from "@/i18n/intl"
-import { fileUrl, type ArtifactDetail } from "../api"
+import { request } from "@/lib/api"
+import { artifactFilePath, type ArtifactDetail } from "../api"
 import { withoutNetwork } from "./no-network-page"
 import { VIEWER_PADDING } from "./viewer-layout"
 import { studioKeys } from "../query-keys"
@@ -23,18 +24,16 @@ export function HtmlViewer({ artifact }: { artifact: ArtifactDetail }) {
       "html",
       artifact.generation,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!primary) throw new Error("This artifact has no file to preview")
       // Content-Disposition on this route is "attachment" for text/html (see
       // the API's _INLINE_UNSAFE), which only affects navigation — fetch()
       // ignores it and returns the body normally, so we render it via
       // srcDoc into a sandboxed iframe instead of pointing src at the URL.
-      const response = await fetch(
-        fileUrl(artifact.id, "primary", artifact.generation)
+      const response = await request(
+        artifactFilePath(artifact.id, "primary", artifact.generation),
+        { signal }
       )
-      if (!response.ok) {
-        throw new Error(`Could not load page (${response.status})`)
-      }
       return withoutNetwork(await response.text())
     },
     enabled: primary != null,

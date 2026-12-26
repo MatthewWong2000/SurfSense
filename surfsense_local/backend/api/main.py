@@ -28,7 +28,11 @@ from modules.artifacts.image_edits.router import router as image_edit_router
 from modules.artifacts.podcast.router import router as podcast_router
 from modules.artifacts.router import router as artifacts_router
 from modules.artifacts.studio_documents.router import router as refine_router
-from modules.auth.config import multiuser_enabled
+from modules.auth.config import get_auth_settings
+from modules.auth.guard import MultiuserSecurityGuard
+from modules.auth.rate_limit import AuthRateLimiter
+from modules.auth.router import router as auth_router
+from modules.auth.scrypt_limiter import ScryptLimiter
 from modules.chat.interrupted_turns import settle_interrupted_turns
 from modules.chat.router import router as chat_router
 from modules.chat.runs.registry import ChatRuns
@@ -117,35 +121,6 @@ class MarkRequest:
             await self.app(scope, receive, send)
         finally:
             serving_request.reset(token)
-
-
-class MultiuserFailClosedGuard:
-    """Phase 1 fail-closed gate: refuse non-health traffic with 503 until Phase 2 mounts auth and RBAC."""
-
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if multiuser_enabled():
-            if scope["type"] == "http" and not (
-                scope.get("path") == "/health"
-                and scope.get("method") in ("GET", "HEAD")
-            ):
-                response = JSONResponse(
-                    {
-                        "detail": {
-                            "code": "multiuser_unavailable",
-                            "message": "Multi-user authentication endpoints are not active yet.",
-                        }
-                    },
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                )
-                await response(scope, receive, send)
-                return
-            if scope["type"] == "websocket":
-                await send({"type": "websocket.close", "code": 1013})
-                return
-        await self.app(scope, receive, send)
 
 
 logger = logging.getLogger(__name__)
@@ -290,8 +265,13 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="SurfSense Community Local", lifespan=lifespan)
     app.add_middleware(MarkRequest)
-    app.add_middleware(MultiuserFailClosedGuard)
+    app.add_middleware(MultiuserSecurityGuard)
     add_cors(app, get_settings())
+    auth_settings = get_auth_settings()
+    app.state.auth_scrypt_limiter = ScryptLimiter(
+        max_concurrent=auth_settings.auth_scrypt_max_concurrent
+    )
+    app.state.auth_rate_limiter = AuthRateLimiter()
     app.state.broker = EventBroker()  # No benefits from lifespan hooks.
     app.state.chat_runs = ChatRuns()
     app.state.local_admission = LocalAdmission()
@@ -302,6 +282,7 @@ def create_app() -> FastAPI:
     # Written into opencode's configuration; this process's turns only.
     app.state.agent_launch_key = mint_launch_key()
     app.include_router(health_router)
+    app.include_router(auth_router)
     app.include_router(workspaces_router)
     app.include_router(documents_router)
     app.include_router(web_sources_router)

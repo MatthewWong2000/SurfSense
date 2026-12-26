@@ -194,18 +194,21 @@ export class ApiError extends Error {
   readonly status: number
   readonly code: string | null
   readonly detail: Record<string, unknown>
+  readonly retryAfterSeconds: number | null
 
   constructor(
     status: number,
     message: string,
     code: string | null = null,
-    detail: Record<string, unknown> = {}
+    detail: Record<string, unknown> = {},
+    retryAfterSeconds: number | null = null
   ) {
     super(message)
     this.name = "ApiError"
     this.status = status
     this.code = code
     this.detail = detail
+    this.retryAfterSeconds = retryAfterSeconds
   }
 }
 
@@ -272,16 +275,137 @@ export function setSignedOutHandler(handler: typeof signedOut): void {
   signedOut = handler
 }
 
-export async function request(
+const AUTH_FORM_401_EXEMPT = new Set([
+  "/auth/login",
+  "/auth/password",
+  "/auth/setup",
+])
+
+function currentApiBase(): string {
+  return (
+    (typeof window !== "undefined" ? window.surfsense?.apiUrl : undefined) ??
+    import.meta.env.VITE_API_BASE ??
+    ""
+  )
+}
+
+function canonicalApiPath(input: RequestInfo | URL): string {
+  const raw =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url
+  const withoutQuery = raw.split("?", 1)[0].split("#", 1)[0]
+  const base = currentApiBase()
+  if (base && withoutQuery.startsWith(`${base}/`)) {
+    return withoutQuery.slice(base.length)
+  }
+  if (apiBase && withoutQuery.startsWith(`${apiBase}/`)) {
+    return withoutQuery.slice(apiBase.length)
+  }
+  if (withoutQuery.startsWith("http://") || withoutQuery.startsWith("https://")) {
+    try {
+      return new URL(withoutQuery).pathname
+    } catch {
+      return withoutQuery
+    }
+  }
+  return withoutQuery
+}
+
+function hasCanonicalSegments(pathname: string): boolean {
+  if (
+    !pathname.startsWith("/") ||
+    pathname.startsWith("//") ||
+    pathname.includes("//") ||
+    pathname.includes("\\")
+  ) {
+    return false
+  }
+  const segments = pathname.split("/").slice(1)
+  return !segments.some((seg) => seg === "." || seg === "..")
+}
+
+function validateAllowedApiUrl(url: string): string {
+  if (!url || url.startsWith("//") || url.includes("\\")) {
+    throw new Error("Refused external or non-canonical URL in requestApiUrl")
+  }
+  const electronOrigin =
+    typeof window !== "undefined" ? window.surfsense?.apiUrl : undefined
+  if (electronOrigin) {
+    let expected: URL
+    let parsed: URL
+    try {
+      expected = new URL(electronOrigin)
+      parsed = new URL(url)
+    } catch {
+      throw new Error("Refused malformed URL in requestApiUrl")
+    }
+    const basePath = expected.pathname.replace(/\/$/, "")
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      parsed.origin !== expected.origin ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      !hasCanonicalSegments(parsed.pathname) ||
+      (basePath !== "" && !parsed.pathname.startsWith(`${basePath}/`))
+    ) {
+      throw new Error(
+        "Refused requestApiUrl target outside configured Electron API origin"
+      )
+    }
+    return url
+  }
+
+  const configuredBase = import.meta.env.VITE_API_BASE ?? ""
+  const pathOnly = url.split("?", 1)[0].split("#", 1)[0]
+  if (!hasCanonicalSegments(pathOnly)) {
+    throw new Error("Refused external URL in requestApiUrl")
+  }
+  if (configuredBase && !pathOnly.startsWith(`${configuredBase}/`)) {
+    throw new Error(
+      "Refused requestApiUrl target outside configured container API prefix"
+    )
+  }
+  return url
+}
+
+export type RequestOptions = {
+  prompted?: boolean
+  suppressSignedOut?: boolean
+}
+
+function parseRetryAfter(response: Response): number | null {
+  const raw = response.headers.get("Retry-After")
+  if (!raw) return null
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.ceil(parsed) : null
+}
+
+async function settleResponse(
+  response: Response,
   input: RequestInfo | URL,
-  init?: RequestInit,
-  { prompted = false } = {}
+  init: RequestInit | undefined,
+  { prompted = false, suppressSignedOut = false }: RequestOptions,
+  retry: () => Promise<Response>
 ): Promise<Response> {
-  const response = await fetch(withBase(input), init)
   if (response.ok) return response
-  if (response.status === 401) signedOut?.()
+  if (
+    response.status === 401 &&
+    !suppressSignedOut &&
+    !AUTH_FORM_401_EXEMPT.has(canonicalApiPath(input))
+  ) {
+    signedOut?.()
+  }
   const { message, code, detail } = await responseError(response)
-  const error = new ApiError(response.status, message, code, detail)
+  const error = new ApiError(
+    response.status,
+    message,
+    code,
+    detail,
+    parseRetryAfter(response)
+  )
   // ponytail: method stands in for "user action"; reads run unattended at boot.
   const userAction = (init?.method ?? "GET").toUpperCase() !== "GET"
   if (
@@ -291,24 +415,49 @@ export async function request(
     egressPrompt &&
     (await egressPrompt(error))
   ) {
-    return request(input, init, { prompted: true })
+    return retry()
   }
   throw error
 }
 
+export async function request(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  options: RequestOptions = {}
+): Promise<Response> {
+  const response = await fetch(withBase(input), init)
+  return settleResponse(response, input, init, options, () =>
+    request(input, init, { ...options, prompted: true })
+  )
+}
+
+export async function requestApiUrl(
+  url: string,
+  init?: RequestInit,
+  options: RequestOptions = {}
+): Promise<Response> {
+  const validated = validateAllowedApiUrl(url)
+  const response = await fetch(validated, init)
+  return settleResponse(response, validated, init, options, () =>
+    requestApiUrl(validated, init, { ...options, prompted: true })
+  )
+}
+
 export async function requestJson<T>(
   input: RequestInfo | URL,
-  init?: RequestInit
+  init?: RequestInit,
+  options?: RequestOptions
 ): Promise<T> {
-  const response = await request(input, init)
+  const response = await request(input, init, options)
   return response.json() as Promise<T>
 }
 
 export async function requestVoid(
   input: RequestInfo | URL,
-  init?: RequestInit
+  init?: RequestInit,
+  options?: RequestOptions
 ): Promise<void> {
-  await request(input, init)
+  await request(input, init, options)
 }
 
 export async function getHealth(signal?: AbortSignal): Promise<Health> {

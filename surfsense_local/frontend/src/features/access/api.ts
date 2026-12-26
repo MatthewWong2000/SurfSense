@@ -11,6 +11,8 @@ export type AccessState = {
   source: "app" | "setup" | null
   /** The server's own proxy or VPN signs people in, so this never asks. */
   signInOff: boolean
+  /** Present when SURFSENSE_AUTH=multiuser delegates sign-in to /api/auth/*. */
+  authMode?: "multiuser"
 }
 
 export const MIN_PASSWORD_LENGTH = 8

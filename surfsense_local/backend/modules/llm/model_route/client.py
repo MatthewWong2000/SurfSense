@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 import httpx
 from sqlalchemy.orm import Session
 
+from modules.auth.internal_auth import internal_auth_headers
 from modules.llm.model_route.api_address import ApiNotRunningError, api_url
 from modules.llm.model_route.failures import raise_from_frame
 from modules.llm.model_route.schemas import ModelRef
@@ -91,7 +92,9 @@ class RoutedGenerator:
         timeout = httpx.Timeout(SILENCE_SECONDS, connect=5.0)
         async with (
             httpx.AsyncClient(timeout=timeout, transport=self._transport) as client,
-            client.stream("POST", self._url, json=body) as reply,
+            client.stream(
+                "POST", self._url, json=body, headers=internal_auth_headers()
+            ) as reply,
         ):
             if reply.status_code == 409:
                 raise ModelResolutionError(_detail(await reply.aread()))
@@ -142,7 +145,9 @@ class RoutedGenerator:
         async with httpx.AsyncClient(
             timeout=WINDOW_TIMEOUT, transport=self._transport
         ) as client:
-            reply = await client.post(self._window_url, json=body)
+            reply = await client.post(
+                self._window_url, json=body, headers=internal_auth_headers()
+            )
         if reply.status_code == 409:
             raise ModelResolutionError(_detail(reply.content))
         reply.raise_for_status()

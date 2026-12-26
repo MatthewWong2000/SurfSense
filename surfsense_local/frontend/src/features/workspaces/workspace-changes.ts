@@ -110,3 +110,11 @@ export function subscribeToWorkspaceChanges(
     }
   }
 }
+
+export function closeAllWorkspaceChanges(): void {
+  for (const subscription of subscriptions.values()) {
+    subscription.listeners.clear()
+    subscription.controller.abort()
+  }
+  subscriptions.clear()
+}

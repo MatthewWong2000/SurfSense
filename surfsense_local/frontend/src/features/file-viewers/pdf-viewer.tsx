@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { ZoomInIcon, ZoomOutIcon } from "@/components/ui/icons"
 import { Spinner } from "@/components/ui/spinner"
 import { intl } from "@/i18n/intl"
+import { ApiError, requestApiUrl } from "@/lib/api"
 import type { FileViewerProps } from "./registry"
 
 // Ported from Studio's PDF viewer; source files use the original-document URL.
@@ -80,29 +81,31 @@ export function PdfViewer({ url, actionsContainer }: FileViewerProps) {
         // loadPdfViewerModule() then fetch — not Promise.all — so
         // pdf_viewer.mjs never starts before globalThis.pdfjsLib is set.
         const viewerModulePromise = loadPdfViewerModule()
-        const responsePromise = fetch(url, {
+        const responsePromise = requestApiUrl(url, {
           signal: controller.signal,
+        }).catch((cause: unknown) => {
+          if (cause instanceof ApiError) {
+            throw new Error(
+              intl.formatMessage(
+                {
+                  id: "file_viewers_pdf_load_error",
+                  defaultMessage:
+                    "Server returned {status} while retrieving the PDF",
+                },
+                {
+                  status: String(cause.status),
+                }
+              ),
+              { cause }
+            )
+          }
+          throw cause
         })
         const [pdfjsLib, viewerModule, response] = await Promise.all([
           loadPdfjsLib(),
           viewerModulePromise,
           responsePromise,
         ])
-
-        if (!response.ok) {
-          throw new Error(
-            intl.formatMessage(
-              {
-                id: "file_viewers_pdf_load_error",
-                defaultMessage:
-                  "Server returned {status} while retrieving the PDF",
-              },
-              {
-                status: String(response.status),
-              }
-            )
-          )
-        }
 
         const data = await response.arrayBuffer()
         if (disposed) return

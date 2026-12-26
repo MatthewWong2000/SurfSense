@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from modules.auth.internal_auth import internal_auth_headers
+
 __all__ = [
     "NeedsSpeechModelError",
     "SpeechStatus",
@@ -105,7 +107,12 @@ class TranscriptionApi:
             with httpx.Client(
                 timeout=httpx.Timeout(timeout, connect=5.0), transport=self._transport
             ) as client:
-                return client.request(method, f"{self._base_url}{path}", **content)
+                return client.request(
+                    method,
+                    f"{self._base_url}{path}",
+                    headers=internal_auth_headers(),
+                    **content,
+                )
         except httpx.TransportError as error:
             raise UnavailableError(str(error)) from error
 

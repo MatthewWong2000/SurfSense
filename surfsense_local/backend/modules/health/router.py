@@ -5,8 +5,9 @@ from modules.health.schemas import HealthResponse
 router = APIRouter(tags=["health"])
 
 
-@router.get(
+@router.api_route(
     "/health",
+    methods=["GET", "HEAD"],
     response_model=HealthResponse,
     status_code=status.HTTP_200_OK,
     summary="Liveness probe",

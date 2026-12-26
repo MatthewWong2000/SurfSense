@@ -28,6 +28,8 @@ class AuthSettings(BaseSettings):
     auth_local_enabled: bool = True
     auth_providers_file: Path | None = None
     auth_ca_bundle_dir: Path | None = None
+    auth_session_ttl_seconds: int = Field(default=28800, ge=300, le=604800)
+    auth_scrypt_max_concurrent: int = Field(default=2, ge=1, le=8)
 
     @field_validator("auth_mode", mode="before")
     @classmethod
@@ -44,6 +46,16 @@ class AuthSettings(BaseSettings):
     def _empty_path_is_none(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
 
+    @field_validator("auth_session_ttl_seconds", mode="before")
+    @classmethod
+    def _empty_ttl_is_default(cls, value: object) -> object:
+        return 28800 if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("auth_scrypt_max_concurrent", mode="before")
+    @classmethod
+    def _empty_scrypt_limit_is_default(cls, value: object) -> object:
+        return 2 if isinstance(value, str) and not value.strip() else value
+
 
 @lru_cache
 def get_auth_settings() -> AuthSettings:
@@ -52,7 +64,9 @@ def get_auth_settings() -> AuthSettings:
 
 def multiuser_enabled() -> bool:
     """True only inside the Docker container when multi-user auth is requested (ADR 0075)."""
-    return get_settings().in_container() and get_auth_settings().auth_mode == "multiuser"
+    return (
+        get_settings().in_container() and get_auth_settings().auth_mode == "multiuser"
+    )
 
 
 class OidcProviderConfig(BaseModel):
@@ -70,9 +84,7 @@ class OidcProviderConfig(BaseModel):
     use_pkce: bool = True
     # Top-level GET callback preserves the SameSite=Lax OIDC transaction cookie.
     response_mode: Literal["query"] = "query"
-    scopes: list[str] = Field(
-        default_factory=lambda: ["openid", "profile", "email"]
-    )
+    scopes: list[str] = Field(default_factory=lambda: ["openid", "profile", "email"])
     username_claim: str = Field(default="preferred_username", min_length=1)
     subject_claim: str = Field(default="sub", min_length=1)
     group_claim: str = Field(default="groups", min_length=1)
@@ -120,8 +132,12 @@ class OidcProviderConfig(BaseModel):
         if self.kind == "entra_id":
             if not self.use_pkce:
                 raise ValueError("Microsoft Entra ID requires use_pkce=True")
-            if not [tenant.strip() for tenant in self.allowed_tenants if tenant.strip()]:
-                raise ValueError("Microsoft Entra ID requires non-empty allowed_tenants")
+            if not [
+                tenant.strip() for tenant in self.allowed_tenants if tenant.strip()
+            ]:
+                raise ValueError(
+                    "Microsoft Entra ID requires non-empty allowed_tenants"
+                )
         if self.kind == "adfs" and not self.use_pkce and not self.client_secret_env:
             # AD FS 2016 lacks PKCE and must authenticate as a confidential client.
             raise ValueError("AD FS with use_pkce=False requires client_secret_env")
@@ -154,8 +170,10 @@ def load_auth_providers(
     """Load and validate multi-provider config, confining custom CA bundles to ca_bundle_dir."""
     auth = get_auth_settings()
     storage = get_storage_settings()
-    path = providers_file or auth.auth_providers_file or (
-        storage.data_dir / "auth-providers.json"
+    path = (
+        providers_file
+        or auth.auth_providers_file
+        or (storage.data_dir / "auth-providers.json")
     )
     if not path.exists():
         if providers_file is None and auth.auth_providers_file is not None:
@@ -169,7 +187,10 @@ def load_auth_providers(
     for provider in config.oidc_providers:
         if provider.ca_bundle_path is not None:
             resolved_ca = provider.ca_bundle_path.resolve()
-            if not resolved_ca.is_relative_to(allowed_ca_root) or not resolved_ca.is_file():
+            if (
+                not resolved_ca.is_relative_to(allowed_ca_root)
+                or not resolved_ca.is_file()
+            ):
                 raise ValueError(
                     f"CA bundle for provider '{provider.id}' must reside inside {allowed_ca_root}"
                 )

@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button"
 import { ZoomInIcon, ZoomOutIcon } from "@/components/ui/icons"
 import { Spinner } from "@/components/ui/spinner"
 import { intl } from "@/i18n/intl"
-import { fileUrl, type ArtifactDetail } from "../api"
+import { ApiError, request } from "@/lib/api"
+import { artifactFilePath, type ArtifactDetail } from "../api"
 
 // Ported from surfsense_web's components/shared/pdf-viewer.tsx (trimmed:
 // no touch pinch-zoom, zoom controls portal into the shared header instead).
@@ -88,32 +89,32 @@ export function PdfViewer({
         // loadPdfViewerModule() then fetch — not Promise.all — so
         // pdf_viewer.mjs never starts before globalThis.pdfjsLib is set.
         const viewerModulePromise = loadPdfViewerModule()
-        const responsePromise = fetch(
-          fileUrl(artifact.id, "primary", artifact.generation),
-          {
-            signal: controller.signal,
+        const responsePromise = request(
+          artifactFilePath(artifact.id, "primary", artifact.generation),
+          { signal: controller.signal }
+        ).catch((cause: unknown) => {
+          if (cause instanceof ApiError) {
+            throw new Error(
+              intl.formatMessage(
+                {
+                  id: "studio_pdf_viewer_load_error",
+                  defaultMessage:
+                    "Server returned {status} while retrieving the PDF",
+                },
+                {
+                  status: String(cause.status),
+                }
+              ),
+              { cause }
+            )
           }
-        )
+          throw cause
+        })
         const [pdfjsLib, viewerModule, response] = await Promise.all([
           loadPdfjsLib(),
           viewerModulePromise,
           responsePromise,
         ])
-
-        if (!response.ok) {
-          throw new Error(
-            intl.formatMessage(
-              {
-                id: "studio_pdf_viewer_load_error",
-                defaultMessage:
-                  "Server returned {status} while retrieving the PDF",
-              },
-              {
-                status: String(response.status),
-              }
-            )
-          )
-        }
 
         const data = await response.arrayBuffer()
         if (disposed) return

@@ -8,6 +8,7 @@
  * IPC channel of its own; a change is user-initiated and rare, so the few
  * seconds of lag are not felt.
  */
+import { internalAuthHeaders } from "./internal-auth.ts"
 import type { WatcherOptions } from "./supervisor.ts"
 import { SDCPP_SIDECAR, sdcppSpec, type ImageRuntime } from "./sdcpp.ts"
 
@@ -18,12 +19,16 @@ export function watchImageModel(options: WatcherOptions): () => void {
   const { ctx, control, stopping, pollMs = POLL_MS } = options
   if (ctx.imageModelsDir == null) return () => {}
   const endpoint = `http://${ctx.host}:${ctx.apiPort}/llm/image/local/runtime`
+  const headers = internalAuthHeaders(ctx.secret)
   let current: string | null = null
 
   /** Start, restart or stop sd-server to match the API's chosen runtime. */
   const reconcile = async () => {
     if (stopping()) return
-    const response = await fetch(endpoint)
+    const response = await fetch(
+      endpoint,
+      Object.keys(headers).length > 0 ? { headers } : undefined,
+    )
     if (!response.ok) return
     const runtime = (await response.json()) as ImageRuntime
 

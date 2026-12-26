@@ -4,6 +4,7 @@ import os
 import httpx
 
 from modules.artifacts.models import Artifact
+from modules.auth.internal_auth import internal_auth_headers
 from modules.documents.models import Document
 from modules.events.schemas import EventKind, Progress
 
@@ -60,11 +61,14 @@ def _notify(
     }
     if progress is not None:
         notice["progress"] = progress.model_dump()
+    headers = internal_auth_headers()
+    extra = {"headers": headers} if headers else {}
     try:
         httpx.post(
             f"http://{host}:{port}/internal/events",
             json=notice,
             timeout=2.0,
+            **extra,
         )
     except Exception as error:
         logger.warning(

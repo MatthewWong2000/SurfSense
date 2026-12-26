@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button"
 import { FileIcon } from "@/components/ui/icons"
 import { Spinner } from "@/components/ui/spinner"
 import { intl } from "@/i18n/intl"
-import { fileUrl, type ArtifactDetail } from "../api"
+import { request } from "@/lib/api"
+import { artifactFilePath, type ArtifactDetail } from "../api"
 import { VIEWER_PADDING } from "./viewer-layout"
 
 /** Reject before the renderer allocates: a compressed workbook can inflate far
@@ -14,8 +15,12 @@ const MAX_VIEWER_BYTES = 15 * 1024 * 1024
 class WorkbookError extends Error {
   readonly code: "oversize" | "fetch"
 
-  constructor(code: "oversize" | "fetch", message: string) {
-    super(message)
+  constructor(
+    code: "oversize" | "fetch",
+    message: string,
+    options?: ErrorOptions
+  ) {
+    super(message, options)
     this.code = code
   }
 }
@@ -54,6 +59,7 @@ export function XlsxViewer({ artifact }: { artifact: ArtifactDetail }) {
     const host = hostRef.current
     if (!host || !primary) return
 
+    const controller = new AbortController()
     let cancelled = false
     let close = () => {}
     setLoading(true)
@@ -64,13 +70,17 @@ export function XlsxViewer({ artifact }: { artifact: ArtifactDetail }) {
         if (primary.size_bytes > MAX_VIEWER_BYTES) {
           throw new WorkbookError("oversize", "Workbook is too large")
         }
-        const response = await fetch(
-          fileUrl(artifact.id, "primary", artifact.generation)
-        )
-        if (!response.ok) {
+        let response: Response
+        try {
+          response = await request(
+            artifactFilePath(artifact.id, "primary", artifact.generation),
+            { signal: controller.signal }
+          )
+        } catch (cause: unknown) {
           throw new WorkbookError(
             "fetch",
-            `Could not load workbook (${response.status})`
+            cause instanceof Error ? cause.message : "Could not load workbook",
+            { cause }
           )
         }
         const file = await response.arrayBuffer()
@@ -100,6 +110,7 @@ export function XlsxViewer({ artifact }: { artifact: ArtifactDetail }) {
 
     return () => {
       cancelled = true
+      controller.abort()
       close()
     }
   }, [artifact.id, artifact.generation, primary, retryKey])

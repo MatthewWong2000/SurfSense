@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 
+from modules.auth.internal_auth import internal_auth_headers
 from modules.llm.model_route.api_address import ApiNotRunningError, api_url
 from modules.llm.providers.llamacpp.router_client import RouterClient
 from modules.llm.providers.llamacpp.unload import unload_text_models
@@ -32,7 +33,11 @@ async def text_runtime_given_up() -> AsyncIterator[None]:
     timeout = httpx.Timeout(SILENCE_SECONDS, connect=5.0)
     async with (
         httpx.AsyncClient(timeout=timeout) as client,
-        client.stream("POST", f"{url}/internal/models/text/yield") as held,
+        client.stream(
+            "POST",
+            f"{url}/internal/models/text/yield",
+            headers=internal_auth_headers(),
+        ) as held,
     ):
         held.raise_for_status()
         lines = sse_lines(held)

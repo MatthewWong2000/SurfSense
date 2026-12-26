@@ -20,6 +20,7 @@ import {
   signOut,
   type PasswordResult,
 } from "./api"
+import { MultiuserAccessSettings } from "./multiuser-access-settings"
 import { PasswordField } from "./password-field"
 
 const ACCESS_STATE = ["access-state"]
@@ -168,6 +169,10 @@ export function AccessSettings() {
     queryFn: getAccessState,
   })
   const [signingOut, setSigningOut] = useState(false)
+
+  if (state?.authMode === "multiuser") {
+    return <MultiuserAccessSettings />
+  }
 
   const leave = async () => {
     setSigningOut(true)

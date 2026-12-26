@@ -399,14 +399,20 @@ export function reorderFlashcards(
 // fetch helper injects itself.
 /** The generation is in the URL so a regenerated file is a new resource: an
  *  `<img>` or `<audio>` would otherwise keep showing the cached one. */
+export function artifactFilePath(
+  artifactId: number,
+  role: ArtifactFile["role"],
+  generation: number
+): string {
+  return `/artifacts/${artifactId}/files/${role}?generation=${generation}`
+}
+
 export function fileUrl(
   artifactId: number,
   role: ArtifactFile["role"],
   generation: number
 ): string {
-  return apiUrl(
-    `/artifacts/${artifactId}/files/${role}?generation=${generation}`
-  )
+  return apiUrl(artifactFilePath(artifactId, role, generation))
 }
 
 /** The same file, sent as an attachment. The API is another origin than the

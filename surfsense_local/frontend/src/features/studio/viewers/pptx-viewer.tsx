@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { intl } from "@/i18n/intl"
-import { fileUrl, type ArtifactDetail } from "../api"
+import { ApiError, request } from "@/lib/api"
+import { artifactFilePath, type ArtifactDetail } from "../api"
 
 // Dynamically imported, same reasoning as pdf-viewer's pdfjs-dist load: it's
 // a large DOM-touching renderer, no reason to pay for it (or risk jsdom
@@ -44,25 +45,28 @@ export function PptxViewer({ artifact }: { artifact: ArtifactDetail }) {
         const [{ PptxViewer: Renderer, RECOMMENDED_ZIP_LIMITS }, response] =
           await Promise.all([
             loadPptxRenderer(),
-            fetch(fileUrl(artifact.id, "primary", artifact.generation), {
-              signal: controller.signal,
+            request(
+              artifactFilePath(artifact.id, "primary", artifact.generation),
+              { signal: controller.signal }
+            ).catch((cause: unknown) => {
+              if (cause instanceof ApiError) {
+                throw new Error(
+                  intl.formatMessage(
+                    {
+                      id: "studio_pptx_viewer_load_error",
+                      defaultMessage:
+                        "Server returned {status} while retrieving the presentation",
+                    },
+                    {
+                      status: String(cause.status),
+                    }
+                  ),
+                  { cause }
+                )
+              }
+              throw cause
             }),
           ])
-
-        if (!response.ok) {
-          throw new Error(
-            intl.formatMessage(
-              {
-                id: "studio_pptx_viewer_load_error",
-                defaultMessage:
-                  "Server returned {status} while retrieving the presentation",
-              },
-              {
-                status: String(response.status),
-              }
-            )
-          )
-        }
 
         const data = await response.arrayBuffer()
         if (disposed) return
